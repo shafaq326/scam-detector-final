@@ -1,0 +1,229 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Model Ops - Scam Detector</title>
+<link rel="stylesheet" href="/static/theme.css">
+<style>
+  .top3 { display: grid; grid-template-columns: 1.3fr 1fr 1.5fr; gap: 24px; margin-bottom: 24px; }
+  .vline { display: flex; align-items: center; gap: 12px; }
+  .vline .v { font-size: 40px; font-weight: 700; }
+  .stats { display: flex; gap: 32px; margin-top: 18px; flex-wrap: wrap; }
+  .stats .k { color: var(--muted); }
+  .stats .n { font-size: 24px; font-weight: 700; }
+  .count { font-size: 40px; font-weight: 700; }
+  .count span { font-size: 20px; font-weight: 500; color: var(--muted); }
+  .links { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-top: 24px; }
+  .links a { text-decoration: none; }
+  .legend { display: flex; gap: 16px; font-size: 13px; color: var(--muted); margin-top: 6px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+  .champrow { background: var(--accent-bg); }
+  @media (max-width: 1100px) { .top3 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body data-page="ops">
+<div id="topbar"></div>
+<main class="page">
+  <h1>Model Ops</h1>
+  <p class="sub">What is live, how it got there, and when the next retraining starts.</p>
+
+  <div id="error" class="card error hidden"></div>
+
+  <div class="top3">
+    <div class="card" id="champion"></div>
+    <div class="card" id="retrain"></div>
+    <div class="card" id="chartcard"></div>
+  </div>
+
+  <div class="card scroll" style="padding:0">
+    <table>
+      <thead>
+        <tr><th>Version</th><th>Date</th><th>Trigger</th><th>Trained on</th><th>Test F1</th><th>Challenge F1</th><th>Outcome</th></tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+
+  <div class="links" id="links"></div>
+</main>
+
+<script src="/static/nav.js"></script>
+<script>
+const LINKS = [
+  ["MLflow on DagsHub", "https://dagshub.com/shomailusuf/scam-detector.mlflow"],
+  ["Grafana dashboard", "http://localhost:3000"],
+  ["GitHub Actions runs", "https://github.com/shafaq326/scam-detector-final/actions"],
+];
+const TRIGGERS = { bootstrap: "Bootstrap", drift_alert: "Drift alert", user_feedback: "User feedback" };
+const OUTCOMES = {
+  champion: ["Champion", "accent"], promoted: ["Promoted", "low"],
+  rejected: ["Rejected", "high"], rolled_back: ["Rolled back", "medium"],
+};
+const NS = "http://www.w3.org/2000/svg";
+let lastLoaded = null;
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function svg(tag, attrs) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  return e;
+}
+function fmt(v) { return v == null ? "-" : v.toFixed(3); }
+function trigger(t) { return t ? (TRIGGERS[t] || t.replace(/_/g, " ")) : "-"; }
+function trainedOn(s) { return s ? s.replace(/\+/g, " + ").replace(/_/g, " ") : "-"; }
+function outcome(v) {
+  const key = v.role === "champion" ? "champion" : v.status;
+  return OUTCOMES[key] || [key ? key.replace(/_/g, " ") : "-", "grey"];
+}
+function stat(label, value) {
+  const d = el("div");
+  d.append(el("div", "k", label), el("div", "n", value));
+  return d;
+}
+
+function renderChampion(d, row) {
+  const box = $("champion");
+  box.innerHTML = "";
+  box.append(el("p", "cap", "Champion"));
+  const line = el("div", "vline");
+  line.append(el("span", "v", "v" + d.serving), el("span", "pill accent", "serving"));
+  box.append(line);
+  box.append(el("div", "muted", row ? "trained on " + trainedOn(row.trained_on) : "version details not found"));
+  const stats = el("div", "stats");
+  stats.append(stat("Test F1", row ? fmt(row.test_scam_f1) : "-"),
+               stat("Challenge F1", row ? fmt(row.challenge_v2_scam_f1) : "-"),
+               stat("False alarms", row ? fmt(row.challenge_v2_false_alarm_rate) : "-"));
+  box.append(stats);
+}
+
+function renderRetrain(f) {
+  const box = $("retrain");
+  box.innerHTML = "";
+  box.append(el("p", "cap", "Next retraining"));
+  const c = el("div", "count", String(f.waiting));
+  c.append(el("span", "", " of " + f.needed + " reports"));
+  const meter = el("div", "meter");
+  const bar = el("span");
+  bar.style.width = Math.min(100, (f.waiting / Math.max(1, f.needed)) * 100) + "%";
+  meter.append(bar);
+  box.append(c, meter, el("div", "muted", "Retraining starts automatically at " + f.needed + " wrong-prediction reports."));
+}
+
+function renderChart(versions) {
+  const box = $("chartcard");
+  box.innerHTML = "";
+  box.append(el("p", "cap", "F1 across versions"));
+  const asc = [...versions].reverse();
+  const W = 480, H = 190, L = 36, R = 12, T = 12, B = 28;
+  const lo = 0.4, hi = 1.0;
+  const x = i => L + (asc.length < 2 ? (W - L - R) / 2 : i * (W - L - R) / (asc.length - 1));
+  const y = v => T + (1 - (Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo)) * (H - T - B);
+  const s = svg("svg", { viewBox: "0 0 " + W + " " + H, width: "100%" });
+  for (const g of [0.4, 0.7, 1.0]) {
+    s.append(svg("line", { x1: L, x2: W - R, y1: y(g), y2: y(g), stroke: "var(--border)" }));
+    const t = svg("text", { x: L - 6, y: y(g) + 4, "text-anchor": "end", fill: "var(--muted)", "font-size": 11 });
+    t.textContent = g.toFixed(1);
+    s.append(t);
+  }
+  asc.forEach((v, i) => {
+    const t = svg("text", { x: x(i), y: H - 8, "text-anchor": "middle", fill: "var(--muted)", "font-size": 11 });
+    t.textContent = "v" + v.version;
+    s.append(t);
+  });
+  const series = [["test_scam_f1", "var(--accent)"], ["challenge_v2_scam_f1", "var(--low)"]];
+  for (const [key, color] of series) {
+    const pts = asc.map((v, i) => v[key] == null ? null : [x(i), y(v[key])]).filter(Boolean);
+    if (pts.length > 1) s.append(svg("polyline", { points: pts.map(p => p.join(",")).join(" "), fill: "none", stroke: color, "stroke-width": 2 }));
+  }
+  asc.forEach((v, i) => {
+    if (v.status === "rejected" && v.challenge_v2_scam_f1 != null) {
+      s.append(svg("circle", { cx: x(i), cy: y(v.challenge_v2_scam_f1), r: 5, fill: "var(--high)" }));
+    }
+  });
+  box.append(s);
+  const legend = el("div", "legend");
+  legend.innerHTML = '<span><i style="background:var(--accent)"></i>test F1</span>' +
+                     '<span><i style="background:var(--low)"></i>challenge F1</span>' +
+                     '<span><i style="background:var(--high)"></i>rejected</span>';
+  box.append(legend);
+}
+
+function renderTable(d) {
+  const body = $("rows");
+  body.innerHTML = "";
+  for (const v of d.versions) {
+    const tr = document.createElement("tr");
+    if (v.version === d.serving) tr.className = "champrow";
+    const [label, cls] = outcome(v);
+    const pill = el("span", "pill " + cls, label);
+    const cells = [
+      "v" + v.version,
+      new Date(v.created).toLocaleDateString("en", { month: "short", day: "numeric" }),
+      trigger(v.trigger),
+      trainedOn(v.trained_on),
+      fmt(v.test_scam_f1),
+      fmt(v.challenge_v2_scam_f1),
+    ];
+    for (const c of cells) tr.append(el("td", "", c));
+    const last = document.createElement("td");
+    last.append(pill);
+    tr.append(last);
+    body.append(tr);
+  }
+}
+
+function renderLinks() {
+  const wrap = $("links");
+  wrap.innerHTML = "";
+  for (const [label, href] of LINKS) {
+    const a = el("a", "btn", label + " ↗");
+    a.href = href;
+    a.target = "_blank";
+    a.rel = "noopener";
+    wrap.append(a);
+  }
+  wrap.append(el("span", "spacer"));
+  const upd = el("span", "muted");
+  upd.id = "updated";
+  wrap.append(upd);
+}
+
+function tickUpdated() {
+  const u = $("updated");
+  if (!u || lastLoaded == null) return;
+  u.textContent = "Updated " + Math.round((Date.now() - lastLoaded) / 1000) + " seconds ago";
+}
+
+async function load() {
+  try {
+    const r = await fetch("/api/ops");
+    if (!r.ok) throw new Error("Could not load model data (" + r.status + ")");
+    const d = await r.json();
+    $("error").classList.add("hidden");
+    renderChampion(d, d.versions.find(v => v.version === d.serving));
+    renderRetrain(d.feedback);
+    renderChart(d.versions);
+    renderTable(d);
+    lastLoaded = Date.now();
+    tickUpdated();
+  } catch (e) {
+    $("error").textContent = e.message;
+    $("error").classList.remove("hidden");
+  }
+}
+
+const $ = id => document.getElementById(id);
+renderLinks();
+load();
+setInterval(load, 60000);
+setInterval(tickUpdated, 1000);
+</script>
+</body>
+</html>

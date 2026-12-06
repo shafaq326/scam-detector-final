@@ -1,14 +1,17 @@
+
 # tests for the fastapi service, they are skipped when the web packages are not installed
 # (CI installs requirements-api.txt so they run there)
 import pytest
+from types import SimpleNamespace
 
 fastapi = pytest.importorskip("fastapi")
 pytest.importorskip("prometheus_client")
 pytest.importorskip("httpx")
-from fastapi.testclient import TestClient  # noqa: E402
+from fastapi.testclient import TestClient
 
-from src.serving.app import create_app  # noqa: E402
-from src.serving.model_store import ModelStore  # noqa: E402
+from src.serving.app import create_app
+from src.serving.model_store import ModelStore
+
 
 @pytest.fixture
 def client(pipe, monkeypatch):
@@ -91,6 +94,7 @@ def test_server_errors_are_counted(pipe, monkeypatch):
 
     class Broken:
         named_steps = pipe.named_steps
+
         def predict_proba(self, X):
             raise RuntimeError("boom")
 
@@ -100,3 +104,30 @@ def test_server_errors_are_counted(pipe, monkeypatch):
         before = m.REQUESTS.labels("POST", "/predict", "500")._value.get()
         assert c.post("/predict", json={"text": "hello there"}).status_code == 500
         assert m.REQUESTS.labels("POST", "/predict", "500")._value.get() == before + 1
+
+
+def test_ops_returns_versions_feedback_and_serving_version(pipe, monkeypatch):
+    monkeypatch.setenv("MODEL_REFRESH_SECONDS", "0")
+    fake = [
+        SimpleNamespace(version="5", creation_timestamp=1795000000000, tags={
+            "role": "previous_champion", "status": "promoted", "trigger": "drift_alert",
+            "trained_on": "train+2026-11-29_everyday_messages", "test_scam_f1": "0.96",
+            "challenge_v2_scam_f1": "0.7333", "challenge_v2_false_alarm_rate": "0.4333"}),
+        SimpleNamespace(version="6", creation_timestamp=1795100000000, tags={
+            "role": "champion", "status": "promoted", "trigger": "user_feedback",
+            "trained_on": "train+feedback", "test_scam_f1": "0.9596",
+            "challenge_v2_scam_f1": "0.7333", "challenge_v2_false_alarm_rate": "0.4333"}),
+    ]
+    store = ModelStore(name="scam-detector-tfidf")
+    store.pipeline, store.version = pipe, "6"
+    app = create_app(store, load_on_start=False, ops_versions=lambda name: fake, ops_feedback=lambda: (3, 5))
+    with TestClient(app) as c:
+        d = c.get("/api/ops").json()
+    assert d["serving"] == "6"
+    assert d["feedback"] == {"waiting": 3, "needed": 5}
+    assert [v["version"] for v in d["versions"]] == ["6", "5"]
+    top = d["versions"][0]
+    for key in ("created", "role", "status", "trigger", "trained_on",
+                "test_scam_f1", "challenge_v2_scam_f1", "challenge_v2_false_alarm_rate"):
+        assert key in top
+    assert top["role"] == "champion" and top["test_scam_f1"] == 0.9596
