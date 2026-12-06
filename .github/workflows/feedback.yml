@@ -1,0 +1,69 @@
+# checks the wrong prediction reports every 30 minutes
+# once there are enough it builds a batch and runs the retraining loop by itself
+name: feedback retraining
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+# never runs at the same time as the other retraining workflow
+concurrency:
+  group: retraining
+  cancel-in-progress: false
+
+jobs:
+  feedback:
+    name: collect feedback and retrain
+    runs-on: ubuntu-latest
+    env:
+      DAGSHUB_USER: ${{ secrets.DAGSHUB_USER }}
+      DAGSHUB_TOKEN: ${{ secrets.DAGSHUB_TOKEN }}
+      MLFLOW_TRACKING_USERNAME: ${{ secrets.DAGSHUB_USER }}
+      MLFLOW_TRACKING_PASSWORD: ${{ secrets.DAGSHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: count new reports
+        id: count
+        run: |
+          pip install mlflow-skinny==3.18.0 pandas pyyaml
+          python -m src.retraining.collect_feedback --check
+
+      - name: install packages
+        if: steps.count.outputs.ready == 'true'
+        run: pip install -r requirements-monitoring.txt
+
+      - name: get the data ready
+        if: steps.count.outputs.ready == 'true'
+        run: |
+          dvc remote modify origin --local auth basic
+          dvc remote modify origin --local user "$DAGSHUB_USER"
+          dvc remote modify origin --local password "$DAGSHUB_TOKEN"
+          dvc pull data/raw/scam_messages_v1.csv.dvc data/raw/scam_messages_v2_additions.csv.dvc
+          dvc repro check_splits make_batches
+
+      - name: build the feedback batch
+        id: collect
+        if: steps.count.outputs.ready == 'true'
+        run: python -m src.retraining.collect_feedback
+
+      - name: run the loop
+        if: steps.collect.outputs.batch != ''
+        run: python -m src.retraining.loop --batch "${{ steps.collect.outputs.batch }}"
+
+      - name: save the reports
+        if: steps.collect.outputs.batch != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: feedback-retraining
+          path: |
+            data/incoming/*feedback*.csv
+            reports/retraining
+            reports/drift

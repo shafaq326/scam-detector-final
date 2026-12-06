@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Scam Message Detector</title>
 <link rel="stylesheet" href="/static/theme.css">
+<style>
+  .thanks { color: var(--low); font-weight: 600; }
+</style>
 </head>
 <body data-page="detector">
 <div id="topbar"></div>
@@ -39,7 +42,11 @@
         </div>
         <div class="meter"><span id="bar"></span></div>
         <div class="muted" id="model"></div>
-        <div class="fb"></div>
+        <div class="fb" id="fbRow">
+          <span>Did the model get this wrong?</span>
+          <button class="btn warn" id="wrong">Wrong prediction</button>
+          <span id="fbMsg"></span>
+        </div>
       </div>
     </div>
 
@@ -74,6 +81,7 @@
 <script>
 const $ = id => document.getElementById(id);
 const RISK_TEXT = { low: "Low risk", medium: "Medium risk", high: "High risk" };
+let last = null;
 
 function list(el, items, key, cls) {
   el.innerHTML = "";
@@ -112,6 +120,13 @@ function showResults(on) {
   document.querySelectorAll(".res").forEach(e => e.classList.toggle("hidden", !on));
 }
 
+function resetFeedback() {
+  $("wrong").disabled = false;
+  $("wrong").classList.remove("hidden");
+  $("fbMsg").textContent = "";
+  $("fbMsg").className = "";
+}
+
 async function check() {
   const text = $("text").value.trim();
   $("error").classList.add("hidden");
@@ -125,6 +140,8 @@ async function check() {
       throw new Error(typeof body.detail === "string" ? body.detail : "Request failed (" + r.status + ")");
     }
     const d = await r.json();
+    last = { text, label: d.label, prob: d.scam_probability, version: d.model.version };
+    resetFeedback();
     $("label").textContent = d.label === "SCAM" ? "Scam" : "Not a scam";
     $("label").className = "big " + d.risk_level;
     $("risk").textContent = RISK_TEXT[d.risk_level];
@@ -148,6 +165,27 @@ async function check() {
   }
 }
 
+async function sendFeedback() {
+  if (!last) return;
+  const correct = last.label === "SCAM" ? "NORMAL" : "SCAM";
+  $("wrong").disabled = true;
+  try {
+    const r = await fetch("/feedback", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: last.text, predicted_label: last.label, correct_label: correct,
+                             scam_probability: last.prob, model_version: String(last.version) }) });
+    if (!r.ok) throw new Error();
+    $("wrong").classList.add("hidden");
+    $("fbMsg").textContent = "Thanks! Saved as " + (correct === "SCAM" ? "a scam" : "not a scam") +
+                             " for the next retraining.";
+    $("fbMsg").className = "thanks";
+  } catch (err) {
+    $("wrong").disabled = false;
+    $("fbMsg").textContent = "Could not save, please try again.";
+    $("fbMsg").className = "muted";
+  }
+}
+
+$("wrong").onclick = sendFeedback;
 $("go").onclick = check;
 $("text").addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) check(); });
 $("clear").onclick = () => { $("text").value = ""; showResults(false); $("error").classList.add("hidden"); };

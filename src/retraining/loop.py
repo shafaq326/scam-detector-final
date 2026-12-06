@@ -20,6 +20,11 @@ def latest_incoming(folder="data/incoming"):
     return files[-1] if files else None
 
 
+def is_feedback(name):
+    # user corrections always retrain, the promotion gate still decides
+    return "feedback" in name
+
+
 def summary(r, p):
     d = r["input_drift"]
     lines = ["## Retraining loop", "",
@@ -31,6 +36,8 @@ def summary(r, p):
     if not r["retrained"]:
         lines.append(f"- No retraining needed, champion stays version {r['champion_version']}")
         return "\n".join(lines)
+    if r.get("forced") and not d["drift_detected"]:
+        lines.append("- Retrained anyway because this batch is user feedback")
     c, h = p["champion_metrics"], p["challenger_metrics"]
     lines += [f"- Retrained, challenger is version {r['challenger_version']}", "",
               "| metric | champion | challenger |", "|---|---|---|"]
@@ -46,6 +53,7 @@ def main():
     ap.add_argument("--batch")
     ap.add_argument("--name")
     ap.add_argument("--latest", action="store_true")
+    ap.add_argument("--force", action="store_true", help="retrain even without drift")
     a = ap.parse_args()
 
     batch = Path(a.batch) if a.batch else (latest_incoming() if a.latest else None)
@@ -54,7 +62,9 @@ def main():
     name = a.name or batch.stem
 
     setup_mlflow()
-    report = run_retrain(cfg, batch.as_posix(), name)
+    force = a.force or is_feedback(name)
+    report = run_retrain(cfg, batch.as_posix(), name, force=force)
+    report["forced"] = force
     decision = promote(cfg, report["challenger_version"]) if report["retrained"] else None
     write_json({"retraining": report, "decision": decision}, f"reports/retraining/loop_{name}.json")
 

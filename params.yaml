@@ -54,3 +54,9 @@ serving:
   risk_thresholds:
     medium: 0.30
     high: 0.70
+
+feedback:
+  # wrong prediction reports become a retraining batch once there are enough
+  experiment: scam-feedback
+  min_rows: 5
+  incoming_dir: data/incoming

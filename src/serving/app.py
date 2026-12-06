@@ -1,4 +1,3 @@
-
 # FastAPI service: /predict, /health, /metrics and the web page at /
 #   uvicorn src.serving.app:app --host 0.0.0.0 --port 8000
 import asyncio
@@ -7,8 +6,9 @@ import os
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal, Optional, Union
 
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -17,6 +17,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from src.common.textnorm import clean_text
 from src.serving import metrics as m
 from src.serving.explain import DEFAULT_THRESHOLDS, explain, risk_level
+from src.serving.feedback import FeedbackStore, save_quietly
 from src.serving.model_store import ModelStore
 from src.serving.ops import make_router
 
@@ -47,6 +48,14 @@ class PredictRequest(BaseModel):
     explain: bool = True
 
 
+class FeedbackRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=MAX_CHARS)
+    predicted_label: Literal["SCAM", "NORMAL"]
+    correct_label: Literal["SCAM", "NORMAL"]
+    scam_probability: Optional[float] = Field(None, ge=0, le=1)
+    model_version: Optional[Union[str, int]] = None
+
+
 def update_model_gauges(store):
     m.MODEL_LOADED.set(1 if store.ready else 0)
     try:
@@ -65,8 +74,9 @@ async def refresh_loop(store, seconds):
         update_model_gauges(store)
 
 
-def create_app(store=None, load_on_start=True, ops_versions=None, ops_feedback=None):
+def create_app(store=None, load_on_start=True, feedback_store=None, ops_versions=None, ops_feedback=None):
     store = store or ModelStore()
+    feedback_store = feedback_store or FeedbackStore()
     thresholds = load_thresholds()
     refresh_seconds = int(os.environ.get("MODEL_REFRESH_SECONDS", "300"))
 
@@ -142,6 +152,19 @@ def create_app(store=None, load_on_start=True, ops_versions=None, ops_feedback=N
         if req.explain:
             out["explanation"] = explain(pipe, text)
         return out
+
+    @app.post("/feedback")
+    def feedback(req: FeedbackRequest, background: BackgroundTasks):
+        # keeps the message with the right label for the next retraining
+        text = clean_text(req.text)
+        if not text:
+            raise HTTPException(422, "message is empty")
+        item = {"text": text, "predicted": req.predicted_label, "correct": req.correct_label,
+                "probability": req.scam_probability,
+                "model_version": None if req.model_version is None else str(req.model_version)}
+        background.add_task(save_quietly, feedback_store, item)
+        m.FEEDBACK.labels(req.predicted_label, req.correct_label).inc()
+        return {"saved": True, "correct_label": req.correct_label}
 
     @app.post("/reload")
     def reload_model(request: Request):
