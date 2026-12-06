@@ -21,7 +21,7 @@ def fetch_versions(name):
 
 def feedback_counts():
     import yaml
-    from src.common.feedback import FeedbackStore
+    from src.serving.feedback import FeedbackStore
     cfg = yaml.safe_load(open("params.yaml", encoding="utf-8")) or {}
     needed = int(cfg.get("feedback", {}).get("min_rows", 5))
     return len(FeedbackStore().pending()), needed
