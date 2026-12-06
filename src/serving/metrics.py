@@ -15,3 +15,5 @@ PROBABILITY = Histogram("scam_probability", "Scam probability given by the model
 MODEL_VERSION = Gauge("scam_model_version", "Registry version of the champion being served", registry=REGISTRY)
 MODEL_LOADED = Gauge("scam_model_loaded", "1 when a model is loaded and ready", registry=REGISTRY)
 MODEL_RELOADS = Counter("scam_model_reloads_total", "Times a new champion was loaded", registry=REGISTRY)
+FEEDBACK = Counter("scam_feedback_total", "Wrong prediction reports from users", ["predicted", "correct"],
+                   registry=REGISTRY)
