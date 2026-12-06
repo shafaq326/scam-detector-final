@@ -4,154 +4,73 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Scam Message Detector</title>
-<style>
-  :root {
-    --bg: #f5f3ff; --card: #ffffff; --ink: #1e1b3a; --muted: #6b6894; --line: #e4e0fb;
-    --glow1: #c7d2fe; --glow2: #fbcfe8; --glow3: #a5f3fc;
-    --accent: #4f46e5; --accent2: #ec4899; --accent3: #06b6d4;
-    --low: #059669; --low-bg: #d1fae5; --low-solid: #10b981;
-    --med: #c2410c; --med-bg: #ffedd5; --med-solid: #f59e0b;
-    --high: #e11d48; --high-bg: #ffe4e6; --high-solid: #f43f5e;
-    --hl-scam: rgba(244, 63, 94, var(--a, .2)); --hl-ok: rgba(16, 185, 129, var(--a, .2));
-    --chip-en: #0284c7; --chip-ru: #0d9488; --chip-ur: #c026d3; --chip-ok: #16a34a;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #0c0b1d; --card: #17163a; --ink: #f2f1ff; --muted: #a9a6d6; --line: #2f2d63;
-      --glow1: #312e81; --glow2: #701a75; --glow3: #134e4a;
-      --accent: #818cf8; --accent2: #f472b6; --accent3: #22d3ee;
-      --low: #34d399; --low-bg: #064e3b; --low-solid: #34d399;
-      --med: #fbbf24; --med-bg: #451a03; --med-solid: #fbbf24;
-      --high: #fb7185; --high-bg: #4c0519; --high-solid: #fb7185;
-      --chip-en: #0ea5e9; --chip-ru: #14b8a6; --chip-ur: #d946ef; --chip-ok: #22c55e;
-    }
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; color: var(--ink); min-height: 100vh;
-         background: radial-gradient(circle at 8% 0%, var(--glow1), transparent 45%),
-                     radial-gradient(circle at 95% 8%, var(--glow2), transparent 40%),
-                     radial-gradient(circle at 50% 100%, var(--glow3), transparent 45%), var(--bg);
-         background-attachment: fixed;
-         font: 16px/1.5 system-ui, -apple-system, "Segoe UI", "Noto Nastaliq Urdu", "Noto Naskh Arabic", sans-serif; }
-  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 48px; }
-  h1 { font-size: 1.9rem; margin: 0 0 4px; font-weight: 800;
-       background: linear-gradient(90deg, var(--accent), var(--accent2), var(--accent3));
-       -webkit-background-clip: text; background-clip: text; color: transparent; }
-  .sub { color: var(--muted); margin: 0 0 20px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-top: 4px solid var(--accent);
-          border-radius: 14px; padding: 16px; margin-bottom: 16px; box-shadow: 0 6px 20px rgba(79, 70, 229, .10); }
-  textarea { width: 100%; min-height: 130px; resize: vertical; padding: 12px; font: inherit; color: inherit;
-             background: var(--bg); border: 2px solid var(--line); border-radius: 10px; }
-  textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 4px rgba(99, 102, 241, .25); }
-  button:focus-visible { outline: 2px solid var(--accent2); outline-offset: 2px; }
-  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
-  button { font: inherit; cursor: pointer; border-radius: 10px; border: 1px solid var(--line); background: var(--card);
-           color: var(--ink); padding: 8px 14px; transition: transform .1s, filter .15s; }
-  button:hover { filter: brightness(1.08); transform: translateY(-1px); }
-  button.primary { background: linear-gradient(90deg, var(--accent), var(--accent2)); border-color: transparent;
-                   color: #fff; font-weight: 700; box-shadow: 0 4px 14px rgba(236, 72, 153, .35); }
-  button.primary:disabled { opacity: .6; cursor: wait; transform: none; }
-  .chip { font-size: .85rem; padding: 5px 12px; color: #fff; border-color: transparent; font-weight: 600; }
-  .chip.en { background: var(--chip-en); }
-  .chip.ru { background: var(--chip-ru); }
-  .chip.ur { background: var(--chip-ur); }
-  .chip.ok { background: var(--chip-ok); }
-  .spacer { flex: 1; }
-  .result-head { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
-  .badge { padding: 4px 14px; border-radius: 999px; font-weight: 800; font-size: .95rem; }
-  .badge.low { color: var(--low); background: var(--low-bg); }
-  .badge.medium { color: var(--med); background: var(--med-bg); }
-  .badge.high { color: var(--high); background: var(--high-bg); }
-  .label { font-size: 1.5rem; font-weight: 800; }
-  .meter { height: 12px; border-radius: 999px; background: var(--line); overflow: hidden; margin: 12px 0 4px; }
-  .meter > span { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent2)); transition: width .3s; }
-  .meter > span.low    { background: linear-gradient(90deg, #34d399, var(--low-solid)); }
-  .meter > span.medium { background: linear-gradient(90deg, #fcd34d, var(--med-solid)); }
-  .meter > span.high   { background: linear-gradient(90deg, #fb923c, var(--high-solid)); }
-  .muted { color: var(--muted); font-size: .9rem; }
-  h2 { font-size: 1rem; margin: 0 0 8px; color: var(--accent); }
-  .msg { padding: 10px 12px; background: var(--bg); border-radius: 10px; line-height: 2; word-break: break-word; }
-  .msg span { border-radius: 4px; padding: 1px 2px; }
-  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-  @media (max-width: 560px) { .cols { grid-template-columns: 1fr; } }
-  ul { list-style: none; margin: 0; padding: 0; }
-  li { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px dashed var(--line); }
-  li code { font-family: ui-monospace, Menlo, monospace; }
-  .pos { color: var(--high); font-weight: 600; } .neg { color: var(--low); font-weight: 600; }
-  .error { color: var(--high); border-top-color: var(--high-solid); }
-  .hidden { display: none; }
-  footer { color: var(--muted); font-size: .85rem; text-align: center; }
-
-  #result > .card:nth-child(2) { border-top-color: var(--accent2); }
-  #result > .card:nth-child(2) h2 { color: var(--accent2); }
-  #result > .card:nth-child(3) { border-top-color: var(--accent3); }
-  #result > .card:nth-child(3) h2 { color: var(--accent3); }
-  #result[data-risk="low"]    > .card:first-child { border-top: 6px solid var(--low-solid);
-        background: linear-gradient(180deg, var(--low-bg), var(--card) 75%); }
-  #result[data-risk="medium"] > .card:first-child { border-top: 6px solid var(--med-solid);
-        background: linear-gradient(180deg, var(--med-bg), var(--card) 75%); }
-  #result[data-risk="high"]   > .card:first-child { border-top: 6px solid var(--high-solid);
-        background: linear-gradient(180deg, var(--high-bg), var(--card) 75%); }
-  #result[data-risk="low"]    .label { color: var(--low); }
-  #result[data-risk="medium"] .label { color: var(--med); }
-  #result[data-risk="high"]   .label { color: var(--high); }
-</style>
+<link rel="stylesheet" href="/static/theme.css">
 </head>
-<body>
-<main>
-  <h1>Scam Message Detector</h1>
-  <p class="sub">Paste a message in English, Roman Urdu, Urdu or a mix of them.</p>
+<body data-page="detector">
+<div id="topbar"></div>
+<main class="page">
+  <h1>Check a message</h1>
+  <p class="sub">English, Roman Urdu, Urdu or a mix of them.</p>
 
-  <div class="card">
-    <textarea id="text" dir="auto" placeholder="e.g. Apna OTP abhi bhejo warna account band ho jayega" maxlength="5000"></textarea>
-    <div class="row">
-      <button class="primary" id="go">Check message</button>
-      <button id="clear">Clear</button>
-      <span class="spacer"></span>
-      <span class="muted">Try:</span>
-      <button class="chip en" data-ex="Congratulations! You won $5000. Click http://claim-prize.xyz and send your bank details to receive the money.">English</button>
-      <button class="chip ru" data-ex="Aapka Easypaisa account block ho jayega. Abhi apna OTP aur CNIC number is link par bhejein.">Roman Urdu</button>
-      <button class="chip ur" data-ex="آپ کا اکاؤنٹ بند ہو جائے گا، فوراً اپنا پن کوڈ بھیجیں ورنہ جرمانہ ہو گا">اردو</button>
-      <button class="chip ok" data-ex="Kal ki class 10 baje hai, please notes le aana and don't be late">Normal</button>
-    </div>
-  </div>
-
-  <div id="error" class="card error hidden"></div>
-
-  <div id="result" class="hidden">
-    <div class="card">
-      <div class="result-head">
-        <span class="label" id="label"></span>
-        <span class="badge" id="risk"></span>
-        <span class="spacer"></span>
-        <span class="muted" id="prob"></span>
+  <div class="grid2">
+    <div class="stack">
+      <div class="card">
+        <textarea id="text" dir="auto" maxlength="5000" placeholder="Paste a message here"></textarea>
+        <div class="row">
+          <button class="btn primary" id="go">Check message</button>
+          <button class="btn" id="clear">Clear</button>
+          <span class="spacer"></span>
+          <span class="muted">Try:</span>
+          <button class="chip" data-ex="Congratulations! You won $5000. Click http://claim-prize.xyz and send your bank details to receive the money.">English</button>
+          <button class="chip" data-ex="Aapka Easypaisa account block ho jayega. Abhi apna OTP aur CNIC number is link par bhejein.">Roman Urdu</button>
+          <button class="chip" data-ex="آپ کا اکاؤنٹ بند ہو جائے گا، فوراً اپنا پن کوڈ بھیجیں ورنہ جرمانہ ہو گا">اردو</button>
+          <button class="chip" data-ex="Kal ki class 10 baje hai, please notes le aana and don't be late">Normal</button>
+        </div>
       </div>
-      <div class="meter"><span id="bar"></span></div>
-      <div class="muted" id="model"></div>
-    </div>
 
-    <div class="card">
-      <h2>Why? <span class="muted">red pushed it towards scam, green towards normal</span></h2>
-      <div class="msg" id="msg" dir="auto"></div>
-    </div>
+      <div id="error" class="card error hidden"></div>
 
-    <div class="card cols">
-      <div>
-        <h2>Words pointing to scam</h2>
-        <ul id="scamWords"></ul>
-        <h2 style="margin-top:16px">Words pointing to normal</h2>
-        <ul id="normalWords"></ul>
+      <div class="card res hidden">
+        <div class="verdict">
+          <span class="big" id="label"></span>
+          <span class="pill" id="risk"></span>
+          <span class="spacer"></span>
+          <span class="muted" id="prob"></span>
+        </div>
+        <div class="meter"><span id="bar"></span></div>
+        <div class="muted" id="model"></div>
+        <div class="fb"></div>
       </div>
-      <div>
-        <h2>Character patterns (scam)</h2>
-        <ul id="scamPat"></ul>
+    </div>
+
+    <div class="stack res hidden">
+      <div class="card">
+        <p class="cap">Why the model decided this</p>
+        <div class="msg" id="msg" dir="auto"></div>
+        <p class="muted">Red pushed it towards scam, green towards normal.</p>
+      </div>
+      <div class="card">
+        <div class="cols2">
+          <div>
+            <p class="cap">Words pointing to scam</p>
+            <ul class="words" id="scamWords"></ul>
+          </div>
+          <div>
+            <p class="cap">Words pointing to normal</p>
+            <ul class="words" id="normalWords"></ul>
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <p class="cap">Character patterns (scam)</p>
+        <ul class="words" id="scamPat"></ul>
         <p class="muted">An underscore _ is a space, so <code>_ot</code> is the start of a word.</p>
       </div>
     </div>
   </div>
-  <footer>The explanation shows each word's share of the model's score (TF-IDF value x logistic regression weight).</footer>
 </main>
 
+<script src="/static/nav.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const RISK_TEXT = { low: "Low risk", medium: "Medium risk", high: "High risk" };
@@ -189,6 +108,10 @@ function highlight(tokens) {
   });
 }
 
+function showResults(on) {
+  document.querySelectorAll(".res").forEach(e => e.classList.toggle("hidden", !on));
+}
+
 async function check() {
   const text = $("text").value.trim();
   $("error").classList.add("hidden");
@@ -203,23 +126,23 @@ async function check() {
     }
     const d = await r.json();
     $("label").textContent = d.label === "SCAM" ? "Scam" : "Not a scam";
+    $("label").className = "big " + d.risk_level;
     $("risk").textContent = RISK_TEXT[d.risk_level];
-    $("risk").className = "badge " + d.risk_level;
+    $("risk").className = "pill " + d.risk_level;
     $("prob").textContent = "Scam probability " + (d.scam_probability * 100).toFixed(1) + "%";
     $("bar").style.width = (d.scam_probability * 100) + "%";
     $("bar").className = d.risk_level;
-    $("result").dataset.risk = d.risk_level;
     $("model").textContent = "Model: " + d.model.name + " v" + d.model.version;
     const e = d.explanation;
     highlight(e.tokens);
     list($("scamWords"), e.scam_words, "word", "pos");
     list($("normalWords"), e.normal_words, "word", "neg");
     list($("scamPat"), e.scam_patterns, "pattern", "pos");
-    $("result").classList.remove("hidden");
+    showResults(true);
   } catch (err) {
     $("error").textContent = err.message;
     $("error").classList.remove("hidden");
-    $("result").classList.add("hidden");
+    showResults(false);
   } finally {
     $("go").disabled = false; $("go").textContent = "Check message";
   }
@@ -227,10 +150,9 @@ async function check() {
 
 $("go").onclick = check;
 $("text").addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) check(); });
-$("clear").onclick = () => { $("text").value = ""; $("result").classList.add("hidden"); $("error").classList.add("hidden"); };
+$("clear").onclick = () => { $("text").value = ""; showResults(false); $("error").classList.add("hidden"); };
 document.querySelectorAll("[data-ex]").forEach(b => b.onclick = () => { $("text").value = b.dataset.ex; check(); });
 
-// Prefill the box with a random example on page load (does not run the check)
 window.addEventListener("load", () => {
   const ex = [...document.querySelectorAll("[data-ex]")];
   $("text").value = ex[Math.floor(Math.random() * ex.length)].dataset.ex;

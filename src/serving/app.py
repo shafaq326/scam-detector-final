@@ -1,3 +1,4 @@
+
 # FastAPI service: /predict, /health, /metrics and the web page at /
 #   uvicorn src.serving.app:app --host 0.0.0.0 --port 8000
 import asyncio
@@ -9,6 +10,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
@@ -16,6 +18,7 @@ from src.common.textnorm import clean_text
 from src.serving import metrics as m
 from src.serving.explain import DEFAULT_THRESHOLDS, explain, risk_level
 from src.serving.model_store import ModelStore
+from src.serving.ops import make_router
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
 log = logging.getLogger("serving")
@@ -25,7 +28,6 @@ MAX_CHARS = 5000
 
 
 def load_thresholds():
-    # defaults in params.yaml (serving:), can be overridden per deployment with env vars
     t = dict(DEFAULT_THRESHOLDS)
     try:
         import yaml
@@ -54,7 +56,6 @@ def update_model_gauges(store):
 
 
 async def refresh_loop(store, seconds):
-    # picks up a model the retraining loop promoted without restarting the service
     while True:
         await asyncio.sleep(seconds)
         before = store.version
@@ -64,7 +65,7 @@ async def refresh_loop(store, seconds):
         update_model_gauges(store)
 
 
-def create_app(store=None, load_on_start=True):
+def create_app(store=None, load_on_start=True, ops_versions=None, ops_feedback=None):
     store = store or ModelStore()
     thresholds = load_thresholds()
     refresh_seconds = int(os.environ.get("MODEL_REFRESH_SECONDS", "300"))
@@ -83,6 +84,8 @@ def create_app(store=None, load_on_start=True):
 
     app = FastAPI(title="Scam message detector", version="1.0", lifespan=lifespan)
     app.state.store = store
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    app.include_router(make_router(store, ops_versions, ops_feedback))
 
     @app.middleware("http")
     async def track(request: Request, call_next):
@@ -97,7 +100,7 @@ def create_app(store=None, load_on_start=True):
             raise
         finally:
             route = request.scope.get("route")
-            path = route.path if route else "unmatched"   # route template keeps the labels few
+            path = route.path if route else "unmatched"
             if path != "/metrics":
                 m.REQUESTS.labels(request.method, path, str(status)).inc()
                 m.LATENCY.labels(path).observe(time.perf_counter() - start)
@@ -105,6 +108,14 @@ def create_app(store=None, load_on_start=True):
     @app.get("/", include_in_schema=False)
     def index():
         return FileResponse(STATIC / "index.html")
+
+    @app.get("/inbox", include_in_schema=False)
+    def inbox():
+        return FileResponse(STATIC / "inbox.html")
+
+    @app.get("/ops", include_in_schema=False)
+    def ops_page():
+        return FileResponse(STATIC / "ops.html")
 
     @app.get("/health")
     def health():
@@ -134,8 +145,6 @@ def create_app(store=None, load_on_start=True):
 
     @app.post("/reload")
     def reload_model(request: Request):
-        # lets the retraining workflow (or a person) pull the new champion straight away
-        # if RELOAD_TOKEN is set the caller has to send it as the X-Reload-Token header
         token = os.environ.get("RELOAD_TOKEN")
         if token and request.headers.get("x-reload-token") != token:
             raise HTTPException(403, "bad reload token")

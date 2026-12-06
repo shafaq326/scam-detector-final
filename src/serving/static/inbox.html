@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inbox - Scam Detector</title>
+<link rel="stylesheet" href="/static/theme.css">
+<style>
+  .layout { display: grid; grid-template-columns: 380px 1fr; gap: 24px; align-items: start; }
+  .listcard { padding: 0; overflow: hidden; }
+  .listhead { display: flex; align-items: center; justify-content: space-between; padding: 18px 20px;
+              border-bottom: 1px solid var(--border); }
+  .listhead strong { font-size: 18px; }
+  .row-msg { display: flex; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--border);
+             border-left: 3px solid transparent; cursor: pointer; }
+  .row-msg:hover, .row-msg.active { background: var(--surface-2); }
+  .row-msg.high { border-left-color: var(--high); }
+  .avatar { flex: none; width: 40px; height: 40px; border-radius: 50%; background: var(--surface-2);
+            border: 1px solid var(--border); display: flex; align-items: center; justify-content: center;
+            font-size: 13px; font-weight: 600; color: var(--muted); }
+  .rbody { min-width: 0; flex: 1; }
+  .rtop { display: flex; align-items: center; gap: 8px; }
+  .rtop strong { white-space: nowrap; }
+  .rtime { margin-left: auto; color: var(--muted); font-size: 13px; }
+  .snippet { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .addbox { display: grid; grid-template-columns: 1fr auto; gap: 10px; padding: 16px 20px; }
+  .addbox input.sender { grid-column: 1 / -1; }
+  .dhead { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
+  .dhead .name { font-weight: 600; font-size: 17px; }
+  .empty { text-align: center; padding: 60px 20px; }
+  .backbtn { display: none; margin-bottom: 14px; }
+  .tags { display: flex; gap: 8px; flex-wrap: wrap; }
+  .tag { font-family: ui-monospace, Menlo, monospace; font-size: 13px; border-radius: 6px; padding: 4px 10px; }
+  .tag.s { color: var(--high); background: var(--high-bg); }
+  .tag.n { color: var(--low); background: var(--low-bg); }
+  @media (max-width: 900px) {
+    .layout { grid-template-columns: 1fr; }
+    .layout .detail { display: none; }
+    .layout.show-detail .listcol { display: none; }
+    .layout.show-detail .detail { display: block; }
+    .backbtn { display: inline-block; }
+  }
+</style>
+</head>
+<body data-page="inbox">
+<div id="topbar"></div>
+<main class="page">
+  <h1>Inbox</h1>
+  <p class="sub">Every message is checked by the live model as it arrives.</p>
+
+  <div class="layout" id="layout">
+    <div class="listcol">
+      <div class="card listcard">
+        <div class="listhead"><strong>Messages</strong><span class="pill grey" id="counter">checking...</span></div>
+        <div id="list"></div>
+        <div class="addbox">
+          <input type="text" class="sender" id="newSender" placeholder="Sender name">
+          <input type="text" id="newText" dir="auto" placeholder="Type a new message to add...">
+          <button class="btn primary" id="add">Add</button>
+        </div>
+      </div>
+    </div>
+    <div class="detail" id="detail">
+      <div class="card empty muted">Select a message to see why it was flagged.</div>
+    </div>
+  </div>
+</main>
+
+<script src="/static/nav.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const RANK = { high: 0, medium: 1, low: 2 };
+const RISK_TEXT = { low: "Low risk", medium: "Medium risk", high: "High risk" };
+const PILL_TEXT = { low: "Low", medium: "Medium", high: "High" };
+
+const items = [
+  { sender: "New number", time: "10:42", text: "Hi ammi, mera phone kharab ho gaya, ye naya number hai. Jaldi 20000 bhej dein." },
+  { sender: "Unknown number", time: "10:31", text: "Aapka Easypaisa account block ho jayega. Abhi apna OTP aur CNIC number is link par bhejein." },
+  { sender: "Prize desk", time: "09:58", text: "Congratulations! You won $5000. Click http://claim-prize.xyz and send your bank details." },
+  { sender: "Unknown number", time: "09:12", text: "آپ کا اکاؤنٹ بند ہو جائے گا، فوراً اپنا پن کوڈ بھیجیں" },
+  { sender: "Courier", time: "Yesterday", text: "Your parcel is held at customs. Pay Rs 2500 clearance fee at this link to release it." },
+  { sender: "Bank alert", time: "Yesterday", text: "Rs 1,500 debited from your account for a grocery purchase. Call the number on your card if this wasn't you." },
+  { sender: "Ali", time: "Mon", text: "Kal ki class 10 baje hai, please notes le aana and don't be late" },
+  { sender: "Ammi", time: "Mon", text: "Dinner pe aa rahe ho? Roti le aana" },
+];
+items.forEach((it, i) => { it.id = i; it.status = "checking"; });
+let nextId = items.length;
+let selected = null;
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function initials(name) {
+  return name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join("") || "?";
+}
+
+async function predict(text, explain) {
+  const r = await fetch("/predict", { method: "POST", headers: { "Content-Type": "application/json" },
+                                      body: JSON.stringify({ text, explain }) });
+  if (!r.ok) {
+    const body = await r.json().catch(() => ({}));
+    throw new Error(typeof body.detail === "string" ? body.detail : "Request failed (" + r.status + ")");
+  }
+  return r.json();
+}
+
+async function score(item) {
+  try {
+    const d = await predict(item.text, false);
+    item.status = "done";
+    item.risk = d.risk_level;
+    item.prob = d.scam_probability;
+  } catch (e) {
+    item.status = "error";
+  }
+  renderList();
+}
+
+function sortItems() {
+  items.sort((a, b) => {
+    const ra = a.status === "done" ? RANK[a.risk] : 3;
+    const rb = b.status === "done" ? RANK[b.risk] : 3;
+    return ra - rb || (b.prob || 0) - (a.prob || 0);
+  });
+}
+
+function renderList() {
+  const list = $("list");
+  list.innerHTML = "";
+  for (const it of items) {
+    const row = el("div", "row-msg" + (it.risk === "high" ? " high" : "") + (selected === it ? " active" : ""));
+    row.append(el("div", "avatar", initials(it.sender)));
+    const body = el("div", "rbody");
+    const top = el("div", "rtop");
+    top.append(el("strong", "", it.sender));
+    if (it.status === "done") top.append(el("span", "pill " + it.risk, PILL_TEXT[it.risk]));
+    else if (it.status === "error") top.append(el("span", "pill grey", "error"));
+    else top.append(el("span", "pill grey", "checking..."));
+    top.append(el("span", "rtime", it.time));
+    const snip = el("div", "snippet", it.text);
+    snip.dir = "auto";
+    body.append(top, snip);
+    row.append(body);
+    row.onclick = () => select(it);
+    list.append(row);
+  }
+  const done = items.filter(i => i.status === "done");
+  const flagged = done.filter(i => i.risk !== "low").length;
+  $("counter").textContent = done.length < items.length ? "checking..." : flagged + " of " + items.length + " flagged";
+  $("counter").className = "pill " + (done.length < items.length ? "grey" : flagged ? "high" : "low");
+}
+
+function highlight(box, tokens) {
+  box.innerHTML = "";
+  const max = Math.max(0.0001, ...tokens.map(t => Math.abs(t.score)));
+  tokens.forEach((t, i) => {
+    const sp = document.createElement("span");
+    sp.textContent = t.text;
+    const strength = Math.min(1, Math.abs(t.score) / max);
+    if (Math.abs(t.score) > max * 0.08) {
+      sp.style.setProperty("--a", (0.15 + 0.6 * strength).toFixed(2));
+      sp.style.background = t.score > 0 ? "var(--hl-scam)" : "var(--hl-ok)";
+      sp.title = (t.score > 0 ? "+" : "") + t.score.toFixed(3);
+    }
+    box.append(sp, document.createTextNode(i < tokens.length - 1 ? " " : ""));
+  });
+}
+
+function wordTags(words, cls, limit) {
+  const wrap = el("div", "tags");
+  for (const w of words.slice(0, limit)) {
+    const t = el("span", "tag " + cls, w.word + " " + (w.score > 0 ? "+" : "") + w.score.toFixed(2));
+    t.dir = "auto";
+    wrap.append(t);
+  }
+  if (!words.length) wrap.append(el("span", "muted", "nothing significant"));
+  return wrap;
+}
+
+async function reportWrong(item, d, btn, note) {
+  btn.disabled = true;
+  try {
+    const r = await fetch("/feedback", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: item.text, predicted_label: d.label, scam_probability: d.scam_probability,
+                             model_version: d.model.version }) });
+    if (!r.ok) throw new Error("failed");
+    note.textContent = "Thanks, we saved your report.";
+  } catch (e) {
+    btn.disabled = false;
+    note.textContent = "Could not send it, try again.";
+  }
+}
+
+async function select(item) {
+  selected = item;
+  renderList();
+  $("layout").classList.add("show-detail");
+  const box = $("detail");
+  box.innerHTML = "";
+  box.append(el("div", "card empty muted", "Checking..."));
+  try {
+    const d = await predict(item.text, true);
+    if (selected !== item) return;
+    box.innerHTML = "";
+    const back = el("button", "btn backbtn", "Back");
+    back.onclick = () => $("layout").classList.remove("show-detail");
+
+    const head = el("div", "card");
+    const dh = el("div", "dhead");
+    dh.append(el("div", "avatar", initials(item.sender)));
+    const who = el("div");
+    who.append(el("div", "name", item.sender), el("div", "muted", item.time));
+    dh.append(who);
+    const msg = el("div", "msg");
+    msg.dir = "auto";
+    head.append(dh, msg);
+    highlight(msg, d.explanation.tokens);
+
+    const res = el("div", "card");
+    const v = el("div", "verdict");
+    v.append(el("span", "big " + d.risk_level, d.label === "SCAM" ? "Scam" : "Not a scam"),
+             el("span", "pill " + d.risk_level, RISK_TEXT[d.risk_level]),
+             el("span", "spacer"),
+             el("span", "muted", "Scam probability " + (d.scam_probability * 100).toFixed(1) + "%"));
+    const meter = el("div", "meter");
+    const bar = el("span", d.risk_level);
+    bar.style.width = (d.scam_probability * 100) + "%";
+    meter.append(bar);
+    res.append(v, meter, el("div", "muted", "Model: " + d.model.name + " v" + d.model.version));
+    res.append(el("p", "cap", "Words pointing to scam"), wordTags(d.explanation.scam_words, "s", 5));
+    res.append(el("p", "cap", "Words pointing to normal"), wordTags(d.explanation.normal_words, "n", 5));
+
+    const fb = el("div", "fb");
+    const btn = el("button", "btn warn", "Wrong prediction");
+    const note = el("span", "muted");
+    btn.onclick = () => reportWrong(item, d, btn, note);
+    fb.append(el("span", "", "Did the model get this wrong?"), btn, note);
+    res.append(fb);
+
+    box.append(back, head, el("div", "", ""), res);
+    box.children[2].style.height = "20px";
+  } catch (e) {
+    box.innerHTML = "";
+    box.append(el("div", "card error", e.message));
+  }
+}
+
+async function addMessage() {
+  const text = $("newText").value.trim();
+  if (!text) return;
+  const sender = $("newSender").value.trim() || "You";
+  const now = new Date();
+  const time = String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
+  const item = { id: nextId++, sender, time, text, status: "checking" };
+  items.unshift(item);
+  $("newText").value = "";
+  renderList();
+  await score(item);
+}
+
+$("add").onclick = addMessage;
+$("newText").addEventListener("keydown", e => { if (e.key === "Enter") addMessage(); });
+
+renderList();
+Promise.all(items.map(score)).then(() => {
+  sortItems();
+  renderList();
+  if (items.length) select(items[0]);
+});
+</script>
+</body>
+</html>
