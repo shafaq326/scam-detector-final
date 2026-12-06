@@ -1,6 +1,7 @@
 # turns the saved reports into a new labelled batch for the retraining loop
 import argparse
 import datetime as dt
+import os
 import re
 import sys
 from pathlib import Path
@@ -48,6 +49,13 @@ def build_batch(items):
     }).reset_index(drop=True)
 
 
+def ready(cfg, store):
+    batch = build_batch(store.pending())
+    need = int(cfg.get("feedback", {}).get("min_rows", 5))
+    print(f"[feedback] {len(batch)} new reports, retraining starts at {need}")
+    return len(batch) >= need
+
+
 def collect(cfg, store=None, out_dir=None, today=None):
     fb = cfg.get("feedback", {})
     store = store or FeedbackStore(experiment=fb.get("experiment"))
@@ -65,29 +73,38 @@ def collect(cfg, store=None, out_dir=None, today=None):
     while path.exists():
         path, n = out_dir / f"{stem}_{n}.csv", n + 1
     batch.to_csv(path, index=False, encoding="utf-8", lineterminator="\n")
-    store.mark_collected([i["id"] for i in items], path.stem)
+    try:
+        store.mark_collected([i["id"] for i in items], path.stem)
+    except Exception:
+        # no half made batches, the reports stay pending for the next try
+        path.unlink()
+        raise
 
     scam = int(batch["label_id"].sum())
     print(f"[feedback] wrote {path.as_posix()}  {len(batch)} messages  ({scam} scam, {len(batch) - scam} normal)")
     return path
 
 
+def github_output(key, value):
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+            f.write(f"{key}={value}\n")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--local", help="read reports from this folder instead of dagshub")
+    ap.add_argument("--check", action="store_true", help="only count the new reports")
     a = ap.parse_args()
+    if not a.local and not os.environ.get("MLFLOW_TRACKING_PASSWORD"):
+        sys.exit("[feedback] set MLFLOW_TRACKING_USERNAME and MLFLOW_TRACKING_PASSWORD first")
     cfg = load_params()
     store = FeedbackStore(folder=a.local, experiment=cfg.get("feedback", {}).get("experiment"))
+    if a.check:
+        github_output("ready", str(ready(cfg, store)).lower())
+        return
     path = collect(cfg, store)
-    if path is None:
-        sys.exit(0)
-    p = path.as_posix()
-    print("\nnext:")
-    print(f"  dvc add {p}")
-    print("  dvc push")
-    print(f"  git add {p}.dvc data/incoming/.gitignore")
-    print('  git commit -m "user feedback batch"')
-    print("  git push      the retraining workflow starts by itself")
+    github_output("batch", path.as_posix() if path else "")
 
 
 if __name__ == "__main__":

@@ -26,7 +26,14 @@ def champion_training_data(cfg, version):
     if not path and tags.get("batch"):
         found = sorted(Path(cfg["monitoring"]["batches_dir"]).glob(f"*_{tags['batch']}.csv"))
         path = found[0].as_posix() if found else None
-    if path:
+    if path and not Path(path).exists() and "feedback" in Path(path).stem:
+        # feedback batches are not in git, so we rebuild them from the saved reports
+        from src.retraining.collect_feedback import build_batch
+        from src.serving.feedback import FeedbackStore
+        exp = cfg.get("feedback", {}).get("experiment")
+        parts.append(build_batch(FeedbackStore(experiment=exp).in_batch(Path(path).stem)))
+        used.append(Path(path).stem)
+    elif path:
         parts.append(read(path))
         used.append(Path(path).stem)
     df = pd.concat([p[["text", "label_id"]] for p in parts], ignore_index=True)

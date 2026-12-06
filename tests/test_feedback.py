@@ -118,3 +118,42 @@ def test_numeric_model_version_is_accepted(api, store):
     r = api.post("/feedback", json={"text": "salary credited", "predicted_label": "SCAM",
                                     "correct_label": "NORMAL", "model_version": 6})
     assert r.status_code == 200 and store.pending()[0]["model_version"] == "6"
+
+
+def test_ready_counts_new_reports(store):
+    from src.retraining.collect_feedback import ready
+    for t in ("a", "b"):
+        store.save(report(t))
+    assert not ready(CFG, store)
+    store.save(report("c"))
+    assert ready(CFG, store)
+
+
+def test_reports_can_be_found_by_batch(store, tmp_path):
+    for t in ("a", "b", "c"):
+        store.save(report(t))
+    path = collect(CFG, store, out_dir=tmp_path / "in", today="2026-12-06")
+    assert sorted(i["text"] for i in store.in_batch(path.stem)) == ["a", "b", "c"]
+
+
+def test_no_half_made_batch_when_marking_fails(store, tmp_path, monkeypatch):
+    for t in ("a", "b", "c"):
+        store.save(report(t))
+
+    def fail(*a, **k):
+        raise PermissionError("no write access")
+    monkeypatch.setattr(store, "mark_collected", fail)
+    with pytest.raises(PermissionError):
+        collect(CFG, store, out_dir=tmp_path / "in", today="2026-12-06")
+    assert not list((tmp_path / "in").glob("*.csv"))
+    assert len(store.pending()) == 3
+
+
+def test_collect_needs_a_login(monkeypatch):
+    import sys
+    from src.retraining import collect_feedback
+    monkeypatch.delenv("MLFLOW_TRACKING_PASSWORD", raising=False)
+    monkeypatch.setattr(sys, "argv", ["collect_feedback"])
+    with pytest.raises(SystemExit) as e:
+        collect_feedback.main()
+    assert "MLFLOW_TRACKING_PASSWORD" in str(e.value)

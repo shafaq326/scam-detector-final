@@ -49,21 +49,41 @@ class FeedbackStore:
         # reports not used in any retraining batch yet
         if self.folder:
             path, done_file = self._files()
-            done = set(done_file.read_text(encoding="utf-8").split()) if done_file.exists() else set()
-            if not path.exists():
-                return []
-            items = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-            return [i for i in items if i["id"] not in done]
+            done = set(self._done().keys())
+            return [i for i in self._all() if i["id"] not in done]
         client, exp_id = self._client()
         runs = client.search_runs([exp_id], "tags.status = 'pending'", max_results=5000,
                                   order_by=["attributes.start_time ASC"])
         return [{"id": r.info.run_id, **{k: r.data.tags.get(k) for k in FIELDS}} for r in runs]
 
+    def in_batch(self, batch):
+        # the reports that went into one batch, so the gate can rebuild it later
+        if self.folder:
+            ids = {i for i, b in self._done().items() if b == batch}
+            return [i for i in self._all() if i["id"] in ids]
+        client, exp_id = self._client()
+        runs = client.search_runs([exp_id], f"tags.batch = '{batch}'", max_results=5000,
+                                  order_by=["attributes.start_time ASC"])
+        return [{"id": r.info.run_id, **{k: r.data.tags.get(k) for k in FIELDS}} for r in runs]
+
+    def _all(self):
+        path, _ = self._files()
+        if not path.exists():
+            return []
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+    def _done(self):
+        _, done_file = self._files()
+        if not done_file.exists():
+            return {}
+        pairs = [line.split() for line in done_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+        return {p[0]: (p[1] if len(p) > 1 else "") for p in pairs}
+
     def mark_collected(self, ids, batch):
         if self.folder:
             _, done_file = self._files()
             with open(done_file, "a", encoding="utf-8", newline="\n") as f:
-                f.write("".join(f"{i}\n" for i in ids))
+                f.write("".join(f"{i} {batch}\n" for i in ids))
             return
         client, _ = self._client()
         for i in ids:
