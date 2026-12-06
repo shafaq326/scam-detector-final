@@ -80,6 +80,9 @@
   .pos { color: var(--high); font-weight: 600; } .neg { color: var(--low); font-weight: 600; }
   .error { color: var(--high); border-top-color: var(--high-solid); }
   .hidden { display: none; }
+  .feedback { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); }
+  button.wrong { border-color: var(--med-solid); color: var(--med); font-weight: 600; }
+  .thanks { color: var(--low); font-weight: 600; }
   footer { color: var(--muted); font-size: .85rem; text-align: center; }
 
   #result > .card:nth-child(2) { border-top-color: var(--accent2); }
@@ -128,6 +131,11 @@
       </div>
       <div class="meter"><span id="bar"></span></div>
       <div class="muted" id="model"></div>
+      <div class="row feedback" id="fbRow">
+        <span class="muted">Did the model get this wrong?</span>
+        <button class="wrong" id="wrong">Wrong prediction</button>
+        <span id="fbMsg"></span>
+      </div>
     </div>
 
     <div class="card">
@@ -155,6 +163,7 @@
 <script>
 const $ = id => document.getElementById(id);
 const RISK_TEXT = { low: "Low risk", medium: "Medium risk", high: "High risk" };
+let last = null;
 
 function list(el, items, key, cls) {
   el.innerHTML = "";
@@ -202,6 +211,8 @@ async function check() {
       throw new Error(typeof body.detail === "string" ? body.detail : "Request failed (" + r.status + ")");
     }
     const d = await r.json();
+    last = { text, label: d.label, prob: d.scam_probability, version: d.model.version };
+    resetFeedback();
     $("label").textContent = d.label === "SCAM" ? "Scam" : "Not a scam";
     $("risk").textContent = RISK_TEXT[d.risk_level];
     $("risk").className = "badge " + d.risk_level;
@@ -225,6 +236,35 @@ async function check() {
   }
 }
 
+function resetFeedback() {
+  $("wrong").disabled = false;
+  $("wrong").classList.remove("hidden");
+  $("fbMsg").textContent = "";
+  $("fbMsg").className = "";
+}
+
+// wrong prediction means the right label is the other one
+async function sendFeedback() {
+  if (!last) return;
+  const correct = last.label === "SCAM" ? "NORMAL" : "SCAM";
+  $("wrong").disabled = true;
+  try {
+    const r = await fetch("/feedback", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: last.text, predicted_label: last.label, correct_label: correct,
+                             scam_probability: last.prob, model_version: String(last.version) }) });
+    if (!r.ok) throw new Error();
+    $("wrong").classList.add("hidden");
+    $("fbMsg").textContent = "Thanks! Saved as " + (correct === "SCAM" ? "a scam" : "not a scam") +
+                             " for the next retraining.";
+    $("fbMsg").className = "thanks";
+  } catch (err) {
+    $("wrong").disabled = false;
+    $("fbMsg").textContent = "Could not save, please try again.";
+    $("fbMsg").className = "muted";
+  }
+}
+
+$("wrong").onclick = sendFeedback;
 $("go").onclick = check;
 $("text").addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) check(); });
 $("clear").onclick = () => { $("text").value = ""; $("result").classList.add("hidden"); $("error").classList.add("hidden"); };
